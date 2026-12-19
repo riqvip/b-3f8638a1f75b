@@ -1,0 +1,60 @@
+name: iPhone build
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: Run only these UI test methods (comma-separated); empty runs every test
+        type: string
+        default: ''
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ipa:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build arm64 iPhone IPA
+        run: bash scripts/build.sh
+      - name: Upload sideload package
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Resonance-iPhone-${{ github.run_number }}
+          path: |
+            build/Resonance.ipa
+            build/SHA256SUMS
+            build/INSTALL.md
+            build/toolchain.txt
+            build/device-build.log
+          if-no-files-found: warn
+          retention-days: 7
+  screens:
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Simulator unit and UI tests
+        env:
+          ONLY_TESTS: ${{ inputs.only }}
+        run: bash scripts/test.sh
+      - name: Upload screenshots and test evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Resonance-screens-${{ github.run_number }}
+          path: |
+            build/screenshots/named/
+            build/test.log
+          if-no-files-found: warn
+          retention-days: 7

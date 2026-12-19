@@ -1,0 +1,74 @@
+name: Resonance
+options:
+  bundleIdPrefix: com.riqvip
+  deploymentTarget:
+    iOS: "27.0"
+  xcodeVersion: "27.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
+    IPHONEOS_DEPLOYMENT_TARGET: "27.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    GENERATE_INFOPLIST_FILE: NO
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targets:
+  Resonance:
+    type: application
+    platform: iOS
+    sources: [Resonance]
+    info:
+      path: Resonance/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Resonance
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIBackgroundModes: [audio, fetch]
+        BGTaskSchedulerPermittedIdentifiers: [com.riqvip.resonance.downloads.refresh]
+        ITSAppUsesNonExemptEncryption: NO
+        NSPhotoLibraryUsageDescription: Choose a picture for a playlist, album or artist.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.riqvip.resonance
+            CFBundleURLSchemes: [resonance]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.riqvip.resonance
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+  ResonanceTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [ResonanceTests]
+    dependencies:
+      - target: Resonance
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        # XCTest's base classes are nonisolated; tests opt into the main actor where they need it.
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+  ResonanceUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [ResonanceUITests]
+    dependencies:
+      - target: Resonance
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        # XCTest's base classes are nonisolated; tests opt into the main actor where they need it.
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+schemes:
+  Resonance:
+    build:
+      targets:
+        Resonance: all
+    test:
+      targets: [ResonanceTests, ResonanceUITests]

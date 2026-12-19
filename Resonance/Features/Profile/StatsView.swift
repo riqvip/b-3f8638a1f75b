@@ -1,0 +1,298 @@
+import Charts
+import SwiftUI
+
+/// Listening stats, like the web's Stats page: a range, the totals, top songs, artists and
+/// albums, listening over time, the listening clock, streaks and devices.
+struct StatsView: View {
+    @Environment(AppModel.self) private var model
+    @State private var range: StatsRange = .weeks4
+    @State private var topKind = "tracks"
+    @State private var data: StatsData?
+    @State private var error: Error?
+
+    enum StatsRange: String, CaseIterable, Identifiable {
+        case weeks4 = "4 weeks", months6 = "6 months", year = "This year", all = "All time"
+        var id: String { rawValue }
+
+        var query: String {
+            let cal = Calendar.current
+            let today = Date()
+            let f = DateFormatter()
+            f.calendar = cal
+            f.dateFormat = "yyyy-MM-dd"
+            let from: Date? = switch self {
+            case .weeks4: cal.date(byAdding: .day, value: -27, to: today)
+            case .months6: cal.date(byAdding: .month, value: -6, to: today)
+            case .year: cal.date(from: cal.dateComponents([.year], from: today))
+            case .all: nil
+            }
+            guard let from else { return "" }
+            return "from=\(f.string(from: from))&to=\(f.string(from: today))"
+        }
+
+        var bucket: String {
+            switch self {
+            case .weeks4: "day"
+            case .months6: "week"
+            case .year: "month"
+            case .all: "year"
+            }
+        }
+    }
+
+    struct StatsData {
+        var overview: StatsOverview
+        var top: [String: [TopItem]]
+        var timeline: Timeline
+        var clock: ListeningClock
+        var streaks: Streaks
+        var devices: DeviceStats
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                Picker("Range", selection: $range) {
+                    ForEach(StatsRange.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, Theme.pagePadding)
+                if let data {
+                    overview(data.overview)
+                    topSection(data.top)
+                    timeline(data.timeline)
+                    clock(data.clock)
+                    streaks(data.streaks)
+                    devices(data.devices)
+                } else if let error {
+                    ErrorView(error: error) { await load() }
+                } else {
+                    LoadingView().frame(height: 300)
+                }
+            }
+            .padding(.vertical, 12)
+        }
+        .background(Theme.bg)
+        .navigationTitle("Stats")
+        .task(id: range) { await load() }
+        .refreshable { await load() }
+        .accessibilityIdentifier("statsPage")
+    }
+
+    private func load() async {
+        guard let api = model.api else { return }
+        if api.demo != nil { data = DemoData().stats; return }
+        let q = range.query
+        let amp = q.isEmpty ? "" : "&\(q)"
+        do {
+            async let overview: StatsOverview = api.send("GET", "/api/stats/overview?\(q)")
+            async let tracks: TopList = api.send("GET", "/api/stats/top?kind=tracks&by=plays&limit=10\(amp)")
+            async let artists: TopList = api.send("GET", "/api/stats/top?kind=artists&by=plays&limit=10\(amp)")
+            async let albums: TopList = api.send("GET", "/api/stats/top?kind=albums&by=plays&limit=10\(amp)")
+            async let timeline: Timeline = api.send("GET", "/api/stats/timeline?bucket=\(range.bucket)\(amp)")
+            async let clock: ListeningClock = api.send("GET", "/api/stats/clock?\(q)")
+            async let streaks: Streaks = api.send("GET", "/api/stats/streaks?\(q)")
+            async let devices: DeviceStats = api.send("GET", "/api/stats/devices?\(q)")
+            data = try await StatsData(overview: overview, top: ["tracks": tracks.items, "artists": artists.items, "albums": albums.items],
+                                       timeline: timeline, clock: clock, streaks: streaks, devices: devices)
+            error = nil
+        } catch is CancellationError {
+        } catch {
+            if data == nil { self.error = error }
+        }
+    }
+
+    // MARK: Sections
+
+    private func overview(_ o: StatsOverview) -> some View {
+        let hours = Double(o.msPlayed) / 3_600_000
+        let tiles: [(String, String, String?)] = [
+            ("Minutes listened", (o.msPlayed / 60000).formatted(), change(o.msPlayed, o.previous?.msPlayed)),
+            ("Plays", o.plays.formatted(), change(o.plays, o.previous?.plays)),
+            ("Songs", o.tracks.formatted(), o.newTracks > 0 ? "\(o.newTracks.formatted()) new" : nil),
+            ("Artists", o.artists.formatted(), o.newArtists > 0 ? "\(o.newArtists.formatted()) new" : nil),
+            ("Albums", o.albums.formatted(), nil),
+            ("Active days", "\(o.activeDays) of \(o.days)", hours > 0 ? String(format: "%.1f h a day", hours / Double(max(o.activeDays, 1))) : nil),
+        ]
+        return LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            ForEach(tiles, id: \.0) { tile in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(tile.0).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text2)
+                    Text(tile.1).font(.system(size: 24, weight: .bold)).lineLimit(1).minimumScaleFactor(0.6)
+                    if let sub = tile.2 { Text(sub).font(.system(size: 12)).foregroundStyle(Theme.text2) }
+                }
+                .frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.surface2))
+            }
+        }
+        .padding(.horizontal, Theme.pagePadding)
+    }
+
+    private func change(_ now: Int, _ before: Int?) -> String? {
+        guard let before, before > 0 else { return nil }
+        let pct = Int(((Double(now) - Double(before)) / Double(before) * 100).rounded())
+        return pct >= 0 ? "+\(pct)% on the period before" : "\(pct)% on the period before"
+    }
+
+    private func topSection(_ top: [String: [TopItem]]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Top").font(.sectionTitle).padding(.horizontal, Theme.pagePadding)
+            Picker("Kind", selection: $topKind) {
+                Text("Songs").tag("tracks")
+                Text("Artists").tag("artists")
+                Text("Albums").tag("albums")
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, Theme.pagePadding)
+            let items = top[topKind] ?? []
+            if items.isEmpty {
+                Text("Nothing played in this range.").foregroundStyle(Theme.text2).padding(.horizontal, Theme.pagePadding)
+            }
+            ForEach(items, id: \.rank) { item in topRow(item) }
+        }
+    }
+
+    private func topRow(_ item: TopItem) -> some View {
+        let title = item.track?.title ?? item.artist?.name ?? item.album?.title ?? item.genre ?? ""
+        let subtitle = item.track?.artistLine ?? item.album?.artistLine ?? ""
+        let art = item.track?.artworkUrl ?? item.artist?.artworkUrl ?? item.album?.artworkUrl
+        return Button {
+            Haptics.tap()
+            if let t = item.track { model.player.play([t], at: 0, context: PlayContext(type: "stats"), title: "Stats") }
+            else if let a = item.artist { model.open(.artist(a.id)) }
+            else if let a = item.album { model.open(.album(a.id)) }
+        } label: {
+            HStack(spacing: 12) {
+                Text("\(item.rank)").font(.system(size: 15, weight: .bold)).monospacedDigit().frame(width: 26)
+                ArtworkView(path: art, size: 48, shape: item.artist != nil ? .circle : .square)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.rowTitle).foregroundStyle(Theme.text).lineLimit(1)
+                    if !subtitle.isEmpty { Text(subtitle).font(.rowSubtitle).foregroundStyle(Theme.text2).lineLimit(1) }
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text("\(Int(item.plays).formatted()) plays").font(.system(size: 12)).foregroundStyle(Theme.text2)
+                    movement(item)
+                }
+            }
+            .padding(.horizontal, Theme.pagePadding)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder private func movement(_ item: TopItem) -> some View {
+        if let prev = item.previousRank {
+            if prev > item.rank { Label("\(prev - item.rank)", systemImage: "arrow.up").font(.system(size: 11)).foregroundStyle(Theme.text) }
+            else if prev < item.rank { Label("\(item.rank - prev)", systemImage: "arrow.down").font(.system(size: 11)).foregroundStyle(Theme.text3) }
+        } else {
+            Text("New").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.text)
+        }
+    }
+
+    private func timeline(_ t: Timeline) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Listening over time").font(.sectionTitle)
+            Chart(t.items, id: \.start) { p in
+                BarMark(x: .value("When", Self.parseDay(p.start) ?? .now, unit: unit), y: .value("Minutes", p.msPlayed / 60000))
+                    .foregroundStyle(Theme.text.gradient)
+                    .cornerRadius(3)
+            }
+            .chartYAxis { AxisMarks(position: .leading) }
+            .frame(height: 180)
+        }
+        .padding(.horizontal, Theme.pagePadding)
+    }
+
+    private var unit: Calendar.Component {
+        switch range.bucket {
+        case "day": .day
+        case "week": .weekOfYear
+        case "month": .month
+        default: .year
+        }
+    }
+
+    static func parseDay(_ s: String) -> Date? {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        return f.date(from: String(s.prefix(10)))
+    }
+
+    private func clock(_ c: ListeningClock) -> some View {
+        let peak = max(1, c.cells.map(\.msPlayed).max() ?? 1)
+        let byKey = Dictionary(c.cells.map { ("\($0.weekday)-\($0.hour)", $0) }, uniquingKeysWith: { a, _ in a })
+        let days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("When you listen").font(.sectionTitle)
+            VStack(spacing: 3) {
+                ForEach(0..<7, id: \.self) { d in
+                    HStack(spacing: 3) {
+                        Text(days[d]).font(.system(size: 10)).foregroundStyle(Theme.text2).frame(width: 28, alignment: .leading)
+                        ForEach(0..<24, id: \.self) { h in
+                            let cell = byKey["\(d)-\(h)"]
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(Theme.text.opacity(0.08 + 0.92 * Double(cell?.msPlayed ?? 0) / Double(peak)))
+                                .frame(height: 12)
+                        }
+                    }
+                }
+                HStack {
+                    Spacer().frame(width: 28)
+                    ForEach(["0", "6", "12", "18", "23"], id: \.self) { h in
+                        Text(h).font(.system(size: 9)).foregroundStyle(Theme.text3)
+                        if h != "23" { Spacer() }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, Theme.pagePadding)
+    }
+
+    private func streaks(_ s: Streaks) -> some View {
+        HStack(spacing: 10) {
+            streakTile("Current streak", s.current)
+            streakTile("Longest streak", s.longest)
+        }
+        .padding(.horizontal, Theme.pagePadding)
+    }
+
+    private func streakTile(_ title: String, _ s: Streak?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text2)
+            Text(s.map { $0.days == 1 ? "1 day" : "\($0.days) days" } ?? "—").font(.system(size: 22, weight: .bold))
+            if let s, let from = Self.parseDay(s.from), let to = Self.parseDay(s.to) {
+                Text("\(from.formatted(.dateTime.day().month())) – \(to.formatted(.dateTime.day().month().year()))")
+                    .font(.system(size: 11)).foregroundStyle(Theme.text3)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.surface2))
+    }
+
+    private func devices(_ d: DeviceStats) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Devices").font(.sectionTitle)
+            let total = max(1, d.items.reduce(0) { $0 + $1.msPlayed })
+            ForEach(d.items.prefix(6), id: \.name) { item in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(item.name).font(.system(size: 14, weight: .medium))
+                        Spacer()
+                        Text("\(Int((Double(item.msPlayed) / Double(total) * 100).rounded()))%").font(.system(size: 13)).foregroundStyle(Theme.text2)
+                    }
+                    GeometryReader { geo in
+                        Capsule().fill(Theme.surface3)
+                            .overlay(alignment: .leading) {
+                                Capsule().fill(Theme.text).frame(width: geo.size.width * Double(item.msPlayed) / Double(total))
+                            }
+                    }
+                    .frame(height: 6)
+                }
+            }
+        }
+        .padding(.horizontal, Theme.pagePadding)
+    }
+}
