@@ -1,0 +1,27 @@
+# The unit tests as a Mac Catalyst app (scripts/unit.sh): they run on the Mac itself, without the
+# simulator that hangs on GitHub's Macs. Nothing here goes into the iPhone app.
+include: [project.yml]
+targets:
+  Resonance:
+    settings:
+      base:
+        SUPPORTS_MACCATALYST: YES
+        DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+  ResonanceTests:
+    settings:
+      base:
+        SUPPORTS_MACCATALYST: YES
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Resonance.app/Contents/MacOS/Resonance
+        BUNDLE_LOADER: $(TEST_HOST)
+schemes:
+  Unit:
+    build:
+      targets:
+        Resonance: all
+        ResonanceTests: [test]
+    test:
+      targets: [ResonanceTests]
